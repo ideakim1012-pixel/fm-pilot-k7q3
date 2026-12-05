@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d5c4b">
+<title>설비 메모 · 현장 시험판</title>
+<style>
+:root{--g:#0d5c4b;--g2:#e7f2ee;--ink:#1d2420;--mut:#5d6a63;--bd:#d5ddd8;--red:#b3261e}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Malgun Gothic","Noto Sans KR",system-ui,sans-serif;color:var(--ink);background:#f6f8f7;font-size:17px;line-height:1.5}
+header{background:var(--g);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:5}
+header h1{font-size:18px;margin:0;flex:1}
+header button{background:transparent;color:#fff;border:1px solid #fff8;border-radius:8px;padding:4px 10px;font-size:14px}
+main{padding:14px;max-width:640px;margin:0 auto}
+.btn{display:block;width:100%;padding:15px;border:0;border-radius:12px;background:var(--g);color:#fff;font-size:18px;font-weight:700;margin:10px 0}
+.btn.lt{background:var(--g2);color:var(--g)}
+.btn.red{background:var(--red)}
+.btn:disabled{opacity:.5}
+.card{background:#fff;border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin:10px 0}
+.mut{color:var(--mut);font-size:14px}
+input,textarea{width:100%;font-size:17px;padding:10px;border:1px solid var(--bd);border-radius:10px;font-family:inherit}
+textarea{min-height:110px}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+.ent{border-left:4px solid var(--g);padding:6px 10px;margin:10px 0;background:#fff;border-radius:6px}
+.ent .d{font-size:13px;color:var(--mut)}
+.ent .t{white-space:pre-wrap;margin:4px 0}
+.pill{display:inline-block;background:var(--g2);color:var(--g);border-radius:20px;padding:2px 10px;font-size:13px;margin:2px}
+#cam{position:fixed;inset:0;background:#000;z-index:20;display:none;flex-direction:column}
+#cam video{flex:1;width:100%;object-fit:cover}
+#cam .frame{position:absolute;left:10%;right:10%;top:35%;height:22%;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 2000px #0006}
+#cam .bar{padding:14px;background:#000}
+#cam .msg{position:absolute;top:18%;width:100%;text-align:center;color:#fff;font-size:18px}
+.rec{color:var(--red);font-weight:700}
+.hide{display:none!important}
+@media print{header,.noprint{display:none!important}body{background:#fff}.card{border:0}}
+</style>
+</head>
+<body>
+<header><h1 id="ttl">설비 메모 · 현장 시험판</h1><button id="b-home" class="noprint">처음</button></header>
+<main id="app"></main>
+
+<div id="cam">
+  <video id="vid" playsinline muted></video>
+  <div class="frame"></div>
+  <div class="msg" id="cam-msg">설비 라벨의 바코드를 네모 안에 맞춰 주세요</div>
+  <div class="bar"><button class="btn lt" id="b-cam-close">닫기</button></div>
+</div>
+
+<script>
+// ===== 저장 (휴대폰 안에만) =====
+const VER='field-0.1 (2026-12-05)';
+const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem('ks_'+k))??d}catch(e){return d}},set:(k,v)=>localStorage.setItem('ks_'+k,JSON.stringify(v))};
+let db;
+function openDB(){return new Promise((ok,no)=>{const r=indexedDB.open('ks_field',1);r.onupgradeneeded=()=>{const d=r.result;const s=d.createObjectStore('ent',{keyPath:'id',autoIncrement:true});s.createIndex('eq','eq')};r.onsuccess=()=>{db=r.result;ok()};r.onerror=()=>no(r.error)})}
+function tx(mode){return db.transaction('ent',mode).objectStore('ent')}
+function addEnt(e){return new Promise((ok,no)=>{const r=tx('readwrite').add(e);r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
+function allEnt(){return new Promise((ok,no)=>{const r=tx('readonly').getAll();r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
+async function entOf(eq){return (await allEnt()).filter(e=>e.eq===eq).sort((a,b)=>b.t-a.t)}
+function log(type,eq,extra){const l=LS.get('log',[]);l.push(Object.assign({t:Date.now(),type,eq},extra||{}));LS.set('log',l)}
+const day=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const fmt=t=>{const d=new Date(t);return day(t)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id);
+const app=$('app');
+function normEq(s){s=String(s||'').trim().toUpperCase().replace(/\s/g,'');if(/^[A-Z]\d{1,3}$/.test(s))s='KS-'+s;return s}
+
+// ===== 화면: 처음 =====
+async function home(){
+  stopAll();
+  const me=LS.get('me',null);
+  if(!me){return setup()}
+  const ents=await allEnt();const eqs={};ents.forEach(e=>{(eqs[e.eq]=eqs[e.eq]||[]).push(e)});
+  const names=LS.get('names',{});
+  const list=Object.keys(eqs).sort().map(k=>`<div class="card" onclick="openEq('${esc(k)}','list')"><b>${esc(k)}</b> ${names[k]?'· '+esc(names[k]):''}<div class="mut">기억 ${eqs[k].length}건 · 마지막 ${fmt(Math.max(...eqs[k].map(e=>e.t)))}</div></div>`).join('');
+  app.innerHTML=`
+  <p class="mut">${esc(me.name)} · ${esc(me.co)}</p>
+  <button class="btn" onclick="scan()">📷 설비 바코드 찍기</button>
+  <div class="row"><input id="eqin" placeholder="라벨 번호 직접 입력 (예: KS-A03)"><button class="btn lt" style="flex:0 0 90px;margin:0" onclick="openEq(normEq($('eqin').value),'manual')">열기</button></div>
+  <h3>내가 기억을 남긴 설비 (${Object.keys(eqs).length})</h3>${list||'<p class="mut">아직 없습니다. 라벨을 찍고 한마디 남겨 보세요.</p>'}
+  <hr>${(()=>{const l=LS.get('log',[]).filter(x=>/result_(sent|saved)/.test(x.type)).pop();const d=l?Math.floor((Date.now()-l.t)/864e5):99;return d>=7?'<p class="rec">일주일이 지났습니다. 기록이 지워지지 않도록 결과 파일을 한 번 보내 주세요.</p>':''})()}<button class="btn lt" onclick="result()">📤 시험 결과 보내기 (매주 한 번)</button>
+  <p class="mut">기록은 이 휴대폰 안에만 저장됩니다. 서버로 가지 않습니다. 시험판 ${VER}</p>`;
+}
+function setup(){
+  app.innerHTML=`<div class="card"><h3>처음 한 번만</h3>
+  <p class="mut">이름(별명도 됩니다)과 회사를 적어 주세요. 시험 결과 파일에만 들어갑니다.</p>
+  <input id="nm" placeholder="이름 또는 별명"><br><br><input id="co" placeholder="회사 이름">
+  <button class="btn" onclick="if($('nm').value.trim()){LS.set('me',{name:$('nm').value.trim(),co:$('co').value.trim(),since:Date.now()});log('setup');home()}">시작</button></div>`;
+}
+
+// ===== 바코드 찍기 =====
+let stream,scanTimer;
+async function scan(){
+  if(!('BarcodeDetector' in window)){alert('이 휴대폰 브라우저는 바코드 읽기를 지원하지 않습니다. 라벨 번호를 직접 입력해 주세요.');log('scan_unsupported');return}
+  const det=new BarcodeDetector({formats:['code_128','qr_code']});
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false})}catch(e){alert('카메라를 켤 수 없습니다: '+e.message+'\n라벨 번호를 직접 입력해 주세요.');return}
+  $('vid').srcObject=stream;await $('vid').play();$('cam').style.display='flex';
+  const t0=Date.now();
+  scanTimer=setInterval(async()=>{
+    try{const r=await det.detect($('vid'));const hit=r.map(x=>normEq(x.rawValue)).find(v=>v.startsWith('KS-'));
+      if(hit){const sec=((Date.now()-t0)/1000).toFixed(1);closeCam();openEq(hit,'scan',{sec:+sec})}
+      else if(r.length){$('cam-msg').textContent='시험 라벨이 아닙니다 ('+esc(r[0].rawValue).slice(0,20)+')'}
+    }catch(e){}
+  },300);
+}
+function closeCam(){clearInterval(scanTimer);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('cam').style.display='none'}
+$('b-cam-close').onclick=()=>{log('scan_cancel');closeCam()};
+
+// ===== 설비 화면 =====
+let cur=null;
+async function openEq(eq,via,extra){
+  if(!/^KS-[A-Z]\d{1,3}$/.test(eq)){alert('라벨 번호 모양이 아닙니다. 예: KS-A03');return}
+  stopAll();cur=eq;
+  const ents=await entOf(eq);
+  const oid=Date.now();log('open',eq,Object.assign({via,had:ents.length,oid},extra||{}));
+  const names=LS.get('names',{});
+  app.innerHTML=`
+  <h2 style="margin:4px 0">${esc(eq)}</h2>
+  <input id="eqname" placeholder="설비 이름 (예: 3층 분전반 3번 차단기)" value="${esc(names[eq]||'')}" onchange="const n=LS.get('names',{});n['${eq}']=this.value;LS.set('names',n)">
+  <div class="card noprint" id="recbox">
+    <div class="row"><label style="flex:0 0 auto"><input type="checkbox" id="stt" style="width:auto" ${LS.get('stt',false)?'checked':''} onchange="LS.set('stt',this.checked)"> 받아쓰기(켜면 소리가 구글로 감)</label><span class="mut" style="text-align:right" id="recst"></span></div>
+    <button class="btn" id="b-rec" onclick="toggleRec()">🎙 말로 남기기</button>
+    <textarea id="txt" placeholder="말하면 여기에 글로 나옵니다. 직접 써도 됩니다. 예: 12/10 차단기 교체, 누전 때문"></textarea>
+    <button class="btn" onclick="saveEnt()">저장</button>
+  </div>
+  ${ents.length&&via!=='after_save'?`<div class="card noprint" id="why"><b>왜 열었나요?</b> (한 번만 눌러 주세요)<div class="row" style="margin-top:6px">${['작업','확인','그냥'].map(w=>`<button class="btn lt" style="margin:0;padding:10px" onclick="setWhy(${oid},'${w}')">${w}</button>`).join('')}</div></div>`:''}
+  <h3>남긴 기억 (${ents.length})</h3>
+  <div id="ents">${ents.map(e=>`<div class="ent"><div class="d">${fmt(e.t)} · ${esc(e.who||'')}</div><div class="t">${esc(e.text)||'<span class=mut>(글 없음)</span>'}</div>${e.audio?`<button class="btn lt noprint" style="padding:8px;font-size:15px" onclick="play(${e.id})">▶ 원음 듣기 (${e.dur||'?'}초)</button>`:''}</div>`).join('')||'<p class="mut">아직 없습니다.</p>'}</div>
+  ${ents.length?`<button class="btn lt noprint" onclick="log('report','${eq}');window.print()">🧾 이 설비 이력 보고서 (PDF로 저장)</button>`:''}`;
+}
+
+function setWhy(oid,w){const l=LS.get('log',[]);const x=l.find(e=>e.oid===oid);if(x)x.why=w;LS.set('log',l);const b=$('why');if(b)b.innerHTML='고맙습니다 ('+w+')'}
+// ===== 녹음 + 받아쓰기 =====
+let mr,chunks=[],recT0=0,recTimer,sr,finalTxt='';
+async function toggleRec(){
+  if(mr&&mr.state==='recording'){return stopRec()}
+  let s;try{s=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){alert('마이크를 켤 수 없습니다: '+e.message);return}
+  chunks=[];mr=new MediaRecorder(s);mr.ondataavailable=e=>chunks.push(e.data);
+  mr.onstop=()=>{s.getTracks().forEach(t=>t.stop())};
+  mr.start();recT0=Date.now();$('b-rec').textContent='⏹ 멈추기';$('b-rec').classList.add('red');
+  recTimer=setInterval(()=>{const sec=Math.round((Date.now()-recT0)/1000);$('recst').innerHTML=`<span class="rec">● 녹음 중 ${sec}초</span>`;if(sec>=120)stopRec()},500);
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if($('stt').checked&&SR){sr=new SR();sr.lang='ko-KR';sr.continuous=true;sr.interimResults=true;finalTxt=$('txt').value?$('txt').value+' ':'';
+    sr.onresult=ev=>{let it='';for(let i=ev.resultIndex;i<ev.results.length;i++){if(ev.results[i].isFinal)finalTxt+=ev.results[i][0].transcript+' ';else it+=ev.results[i][0].transcript}$('txt').value=(finalTxt+it).trim()};
+    sr.onerror=()=>{};try{sr.start()}catch(e){}}
+}
+function stopRec(){clearInterval(recTimer);if(mr&&mr.state==='recording')mr.stop();if(sr){try{sr.stop()}catch(e){}sr=null}
+  const b=$('b-rec');if(b){b.textContent='🎙 다시 녹음';b.classList.remove('red')}const st=$('recst');if(st)st.textContent='녹음됨 '+Math.round((Date.now()-recT0)/1000)+'초 · 저장을 누르세요'}
+function stopAll(){if(mr&&mr.state==='recording')stopRec();closeCam()}
+async function saveEnt(){
+  if(mr&&mr.state==='recording'){stopRec();await new Promise(r=>setTimeout(r,400))}
+  const text=$('txt').value.trim();const audio=chunks.length?new Blob(chunks,{type:chunks[0].type||'audio/webm'}):null;
+  if(!text&&!audio){alert('말하거나 글을 써 주세요.');return}
+  const me=LS.get('me',{});const dur=audio?Math.round(((mr&&mr._end)||Date.now())-recT0)/1000|0:0;
+  await addEnt({eq:cur,t:Date.now(),text,audio,dur,who:me.name});
+  log('add',cur,{len:text.length,audio:!!audio});chunks=[];
+  openEq(cur,'after_save');
+}
+async function play(id){const e=(await allEnt()).find(x=>x.id===id);if(!e||!e.audio)return;log('play',e.eq);new Audio(URL.createObjectURL(e.audio)).play()}
+
+// ===== 시험 결과 =====
+async function result(){
+  const me=LS.get('me',{});const lg=LS.get('log',[]);const ents=await allEnt();
+  const first={};ents.forEach(e=>{if(!first[e.eq]||e.t<first[e.eq])first[e.eq]=e.t});
+  const eqs=Object.keys(first);
+  // 다시 봄 = 첫 기억을 남긴 날보다 뒤의 날에 그 설비를 다시 연 경우 (저장 직후 화면은 빼고 셈)
+  const isRe=(l,k)=>l.type==='open'&&l.eq===k&&l.via!=='after_save'&&day(l.t)>day(first[k]);
+  const revisit=eqs.filter(k=>lg.some(l=>isRe(l,k)&&l.why&&l.why!=='그냥'));
+  const revisitAny=eqs.filter(k=>lg.some(l=>isRe(l,k)));
+  const day1=me.since?day(me.since):'';const firstDayEq=eqs.filter(k=>day(first[k])===day1).length;
+  const scans=lg.filter(l=>l.type==='open'&&l.via==='scan');
+  const weeks={};const s0=me.since||Date.now();ents.forEach(e=>{const w=Math.floor((e.t-s0)/(7*864e5))+1;weeks[w]=(weeks[w]||0)+1});
+  const m={participant:me.name,company:me.co,version:VER,since:me.since?fmt(me.since):'',made:fmt(Date.now()),
+    equipmentWithMemory:eqs.length,equipmentRevisited:revisit.length,equipmentRevisitedInclJust:revisitAny.length,equipmentFirstDay:firstDayEq,whyCounts:['작업','확인','그냥'].reduce((o,w)=>(o[w]=lg.filter(l=>l.why===w).length,o),{}),revisitRatio:eqs.length?+(revisit.length/eqs.length).toFixed(3):0,
+    entries:ents.length,entriesByWeek:weeks,opens:lg.filter(l=>l.type==='open').length,scanOpens:scans.length,
+    scanMedianSec:scans.length?scans.map(s=>s.sec||0).sort((a,b)=>a-b)[Math.floor(scans.length/2)]:null,
+    scanCancels:lg.filter(l=>l.type==='scan_cancel').length,plays:lg.filter(l=>l.type==='play').length,reports:lg.filter(l=>l.type==='report').length};
+  app.innerHTML=`<h2>시험 결과</h2><div class="card">
+   <p>기억을 남긴 설비 <b>${m.equipmentWithMemory}</b>개 중 다른 날 일 때문에(작업·확인) 다시 열어 본 설비 <b>${m.equipmentRevisited}</b>개 (<b>${Math.round(m.revisitRatio*100)}%</b>)</p>
+   <p>남긴 기억 ${m.entries}건 · 주차별 ${Object.entries(weeks).map(([w,n])=>w+'주 '+n+'건').join(', ')||'-'}</p>
+   <p>바코드로 연 횟수 ${m.scanOpens}번 (가운데 값 ${m.scanMedianSec??'-'}초) · 원음 다시 듣기 ${m.plays}번 · 보고서 ${m.reports}번</p></div>
+   <p class="mut">보내는 파일에는 <b>위 숫자와 사용 기록(날짜·라벨 번호)만</b> 들어갑니다. 남긴 글은 아래에서 <b>직접 고른 것만</b> 들어갑니다. 녹음 소리는 넣지 않습니다.</p>
+   <div class="card">${ents.length?ents.map((e,i)=>`<label style="display:block;margin:6px 0"><input type="checkbox" style="width:auto" class="pick" data-i="${i}"> ${esc(e.eq)} · ${esc((e.text||'').slice(0,40))}</label>`).join(''):'<span class=mut>남긴 글 없음</span>'}</div>
+   <button class="btn" onclick="sendResult()">📤 결과 파일 만들어 보내기</button>`;
+  window._res={summary:m,log:lg,entries:ents.map(e=>({eq:e.eq,t:fmt(e.t),textLen:(e.text||'').length,hadAudio:!!e.audio,dur:e.dur}))};window._ents=ents;
+  log('result_view');
+}
+async function sendResult(){
+  const me=LS.get('me',{});const name='설비메모_시험결과_'+(me.co||'')+'_'+(me.name||'')+'_'+day(Date.now())+'.json';
+  const picked=[...document.querySelectorAll('.pick:checked')].map(c=>window._ents[+c.dataset.i]).map(e=>({eq:e.eq,t:fmt(e.t),text:e.text}));
+  const out=Object.assign({},window._res,{pickedTexts:picked});
+  const blob=new Blob([JSON.stringify(out,null,1)],{type:'application/json'});
+  const file=new File([blob],name,{type:'application/json'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'설비 메모 시험 결과'});log('result_sent');return}catch(e){}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();log('result_saved');
+  alert('파일을 휴대폰 다운로드 폴더에 저장했습니다. 카카오톡이나 문자로 그 파일을 보내 주세요.');
+}
+
+$('b-home').onclick=home;
+openDB().then(()=>{const q=new URLSearchParams(location.search).get('eq');if(q&&LS.get('me',null))openEq(normEq(q),'link');else home()}).catch(e=>{app.innerHTML='<p>저장소를 열 수 없습니다: '+esc(e.message)+'</p>'});
+</script>
+</body>
+</html>
