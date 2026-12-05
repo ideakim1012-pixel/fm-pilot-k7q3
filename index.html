@@ -80,7 +80,7 @@ async function home(){
   <button class="btn" onclick="scan()">📷 설비 바코드 찍기</button>
   <div class="row"><input id="eqin" placeholder="라벨 번호 직접 입력 (예: KS-A03)"><button class="btn lt" style="flex:0 0 90px;margin:0" onclick="openEq(normEq($('eqin').value),'manual')">열기</button></div>
   <h3>내가 기억을 남긴 설비 (${Object.keys(eqs).length})</h3>${list||'<p class="mut">아직 없습니다. 라벨을 찍고 한마디 남겨 보세요.</p>'}
-  <hr>${(()=>{const l=LS.get('log',[]).filter(x=>/result_(sent|saved)/.test(x.type)).pop();const d=l?Math.floor((Date.now()-l.t)/864e5):99;return d>=7?'<p class="rec">일주일이 지났습니다. 기록이 지워지지 않도록 결과 파일을 한 번 보내 주세요.</p>':''})()}<button class="btn lt" onclick="result()">📤 시험 결과 보내기 (매주 한 번)</button>
+  <hr>${(()=>{const lg=LS.get('log',[]),l=lg.filter(x=>/result_(sent|saved)/.test(x.type)).pop()||lg[0];const d=l?Math.floor((Date.now()-l.t)/864e5):0;return d>=7?'<p class="rec">일주일이 지났습니다. 기록이 지워지지 않도록 결과 파일을 한 번 보내 주세요.</p>':''})()}<button class="btn lt" onclick="result()">📤 시험 결과 보내기 (매주 한 번)</button>
   <p class="mut">기록은 이 휴대폰 안에만 저장됩니다. 서버로 가지 않습니다. 시험판 ${VER}</p>`;
 }
 function setup(){
